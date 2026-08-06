@@ -121,3 +121,4 @@ GET    /api/query/history
 解析策略：针对 Markdown、Excel、代码文件做结构化分片
 权限：增加用户、空间、文件夹、文档级过滤
 ```
+# personal_knowledge_base_rag
