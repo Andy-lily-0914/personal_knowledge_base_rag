@@ -307,6 +307,15 @@ button:disabled {
   border-radius: 8px;
 }
 
+.query-options select {
+  height: 34px;
+  padding: 0 28px 0 10px;
+  color: #1d2433;
+  background: #ffffff;
+  border: 1px solid #d8dee8;
+  border-radius: 8px;
+}
+
 .scope-pill {
   display: inline-flex;
   align-items: center;

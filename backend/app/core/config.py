@@ -43,6 +43,13 @@ class Settings:
         self.upload_max_mb = int(os.getenv("RAG_UPLOAD_MAX_MB", "50"))
         self.chunk_size = int(os.getenv("RAG_CHUNK_SIZE", "1000"))
         self.chunk_overlap = int(os.getenv("RAG_CHUNK_OVERLAP", "150"))
+        self.retrieval_mode = os.getenv("RAG_RETRIEVAL_MODE", "hybrid").lower()
+        self.hybrid_vector_weight = float(os.getenv("RAG_HYBRID_VECTOR_WEIGHT", "0.6"))
+        self.hybrid_keyword_weight = float(os.getenv("RAG_HYBRID_KEYWORD_WEIGHT", "0.4"))
+        self.hybrid_rrf_k = int(os.getenv("RAG_HYBRID_RRF_K", "60"))
+        self.retrieval_candidate_multiplier = int(
+            os.getenv("RAG_RETRIEVAL_CANDIDATE_MULTIPLIER", "5")
+        )
 
         self.embedding_provider = os.getenv("RAG_EMBEDDING_PROVIDER", "hash").lower()
         self.hash_embedding_dimension = int(os.getenv("RAG_HASH_EMBEDDING_DIMENSION", "384"))

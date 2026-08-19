@@ -18,6 +18,7 @@ async def query_knowledge_base(request: QueryRequest) -> QueryResponse:
         request.question.strip(),
         document_ids=request.document_ids,
         top_k=request.top_k,
+        retrieval_mode=request.retrieval_mode,
     )
     return QueryResponse(**result)
 

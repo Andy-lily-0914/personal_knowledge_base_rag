@@ -6,6 +6,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from uuid import uuid4
 
 from app.db.database import get_connection
+from app.services.search_utils import build_chunk_search_content, build_keyword_query
 
 
 def utc_now() -> str:
@@ -103,31 +104,54 @@ class DocumentRepository:
 
     def replace_chunks(self, document_id: str, chunks: Iterable[Dict[str, Any]]) -> None:
         now = utc_now()
-        rows = [
-            (
-                chunk["id"],
-                document_id,
-                chunk["chunk_index"],
-                chunk["content"],
-                chunk.get("token_count", 0),
-                json.dumps(chunk.get("metadata", {}), ensure_ascii=False),
-                now,
+        chunk_rows = []
+        keyword_rows = []
+        for chunk in chunks:
+            metadata = dict(chunk.get("metadata", {}))
+            search_content = build_chunk_search_content(chunk["content"], metadata)
+            chunk_rows.append(
+                (
+                    chunk["id"],
+                    document_id,
+                    chunk["chunk_index"],
+                    chunk["content"],
+                    chunk.get("token_count", 0),
+                    json.dumps(metadata, ensure_ascii=False),
+                    now,
+                )
             )
-            for chunk in chunks
-        ]
+            keyword_rows.append(
+                (
+                    chunk["id"],
+                    document_id,
+                    chunk["chunk_index"],
+                    search_content,
+                )
+            )
 
         with get_connection() as conn:
+            conn.execute("DELETE FROM chunk_keywords WHERE document_id = ?", (document_id,))
             conn.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
-            conn.executemany(
-                """
-                INSERT INTO chunks (
-                    id, document_id, chunk_index, content, token_count,
-                    metadata_json, created_at
+            if chunk_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO chunks (
+                        id, document_id, chunk_index, content, token_count,
+                        metadata_json, created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    chunk_rows,
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                rows,
-            )
+                conn.executemany(
+                    """
+                    INSERT INTO chunk_keywords (
+                        chunk_id, document_id, chunk_index, search_content
+                    )
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    keyword_rows,
+                )
 
     def list_chunks(self, document_id: str, limit: int = 100) -> List[Dict[str, Any]]:
         with get_connection() as conn:
@@ -156,8 +180,51 @@ class DocumentRepository:
             return None
 
         with get_connection() as conn:
+            conn.execute("DELETE FROM chunk_keywords WHERE document_id = ?", (document_id,))
+            conn.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
             conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
         return document
+
+    def search_chunks_by_keywords(
+        self,
+        query: str,
+        *,
+        limit: int = 10,
+        document_ids: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        normalized_query = build_keyword_query(query)
+        if not normalized_query:
+            return []
+
+        where_clauses = ["chunk_keywords MATCH ?"]
+        params: List[Any] = [normalized_query]
+
+        if document_ids:
+            placeholders = ", ".join("?" for _ in document_ids)
+            where_clauses.append(f"chunk_keywords.document_id IN ({placeholders})")
+            params.extend(document_ids)
+
+        params.append(limit)
+        sql = f"""
+            SELECT
+                c.*,
+                -bm25(chunk_keywords) AS score
+            FROM chunk_keywords
+            JOIN chunks AS c ON c.id = chunk_keywords.chunk_id
+            WHERE {' AND '.join(where_clauses)}
+            ORDER BY score DESC
+            LIMIT ?
+        """
+
+        with get_connection() as conn:
+            rows = conn.execute(sql, params).fetchall()
+
+        results = []
+        for row in rows:
+            result = _chunk_from_row(row)
+            result["score"] = row["score"]
+            results.append(result)
+        return results
 
     def record_query(self, question: str, answer: str, source_count: int) -> None:
         with get_connection() as conn:

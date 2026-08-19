@@ -27,6 +27,7 @@ export type QueryResponse = {
   sources: SourceChunk[];
   used_llm_provider: string;
   used_embedding_provider: string;
+  retrieval_mode: "hybrid" | "vector" | "keyword" | string;
 };
 
 export type ChatMessage = {

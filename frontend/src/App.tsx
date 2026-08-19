@@ -69,6 +69,9 @@ function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState("");
   const [topK, setTopK] = useState(6);
+  const [retrievalMode, setRetrievalMode] = useState<"hybrid" | "vector" | "keyword">(
+    "hybrid"
+  );
   const [isUploading, setIsUploading] = useState(false);
   const [isAsking, setIsAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,7 +156,8 @@ function App() {
       const response = await queryKnowledgeBase({
         question: trimmed,
         document_ids: selectedIds.length ? selectedIds : undefined,
-        top_k: topK
+        top_k: topK,
+        retrieval_mode: retrievalMode
       });
       setMessages((current) => [
         ...current,
@@ -286,6 +290,19 @@ function App() {
                 value={topK}
                 onChange={(event) => setTopK(Number(event.target.value))}
               />
+            </label>
+            <label>
+              检索
+              <select
+                value={retrievalMode}
+                onChange={(event) =>
+                  setRetrievalMode(event.target.value as "hybrid" | "vector" | "keyword")
+                }
+              >
+                <option value="hybrid">混合</option>
+                <option value="vector">向量</option>
+                <option value="keyword">关键词</option>
+              </select>
             </label>
             <span className="scope-pill">
               {selectedIds.length ? `限定 ${selectedIds.length} 个文档` : "全部文档"}

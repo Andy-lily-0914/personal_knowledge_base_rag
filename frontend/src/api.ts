@@ -41,6 +41,7 @@ export function queryKnowledgeBase(payload: {
   question: string;
   document_ids?: string[];
   top_k: number;
+  retrieval_mode?: "hybrid" | "vector" | "keyword";
 }): Promise<QueryResponse> {
   return request<QueryResponse>("/query", {
     method: "POST",

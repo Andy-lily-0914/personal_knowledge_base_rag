@@ -10,6 +10,7 @@ from app.parsers.registry import parser_registry
 from app.services.chunk_service import ChunkService
 from app.services.document_repository import DocumentRepository
 from app.services.embedding_service import EmbeddingService
+from app.services.hybrid_search_service import HybridSearchService
 from app.services.llm_service import LLMService
 from app.services.vector_store_service import VectorStoreService, clean_metadata
 
@@ -22,6 +23,7 @@ class RAGService:
         chunk_service: Optional[ChunkService] = None,
         embedding_service: Optional[EmbeddingService] = None,
         vector_store: Optional[VectorStoreService] = None,
+        search_service: Optional[HybridSearchService] = None,
         llm_service: Optional[LLMService] = None,
     ) -> None:
         self.settings = settings or get_settings()
@@ -31,6 +33,11 @@ class RAGService:
         self.vector_store = vector_store or VectorStoreService(
             self.settings,
             self.embedding_service,
+        )
+        self.search_service = search_service or HybridSearchService(
+            self.settings,
+            self.repository,
+            self.vector_store,
         )
         self.llm_service = llm_service or LLMService(self.settings)
 
@@ -87,11 +94,13 @@ class RAGService:
         *,
         document_ids: Optional[List[str]] = None,
         top_k: int = 6,
+        retrieval_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
-        retrieved = self.vector_store.similarity_search(
+        retrieved, used_retrieval_mode = self.search_service.search(
             question,
             top_k=top_k,
             document_ids=document_ids,
+            mode=retrieval_mode,
         )
         contexts = [self._context_from_retrieved(item) for item in retrieved]
         answer = self.llm_service.answer(question, contexts)
@@ -102,6 +111,7 @@ class RAGService:
             "sources": sources,
             "used_llm_provider": self.llm_service.provider_name,
             "used_embedding_provider": self.embedding_service.provider_name,
+            "retrieval_mode": used_retrieval_mode,
         }
 
     @staticmethod

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -37,6 +37,7 @@ class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1)
     document_ids: Optional[List[str]] = None
     top_k: int = Field(default=6, ge=1, le=20)
+    retrieval_mode: Optional[Literal["hybrid", "vector", "keyword"]] = None
 
 
 class SourceChunk(BaseModel):
@@ -54,6 +55,7 @@ class QueryResponse(BaseModel):
     sources: List[SourceChunk]
     used_llm_provider: str
     used_embedding_provider: str
+    retrieval_mode: str = "hybrid"
 
 
 class QueryHistoryRecord(BaseModel):

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
 from app.core.config import get_settings
+from app.services.search_utils import build_chunk_search_content
 
 
 def get_connection() -> sqlite3.Connection:
@@ -50,6 +52,14 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_chunks_document_id
                 ON chunks(document_id);
 
+            CREATE VIRTUAL TABLE IF NOT EXISTS chunk_keywords USING fts5(
+                chunk_id UNINDEXED,
+                document_id UNINDEXED,
+                chunk_index UNINDEXED,
+                search_content,
+                tokenize = 'unicode61'
+            );
+
             CREATE TABLE IF NOT EXISTS query_history (
                 id TEXT PRIMARY KEY,
                 question TEXT NOT NULL,
@@ -59,3 +69,57 @@ def init_db() -> None:
             );
             """
         )
+        _backfill_keyword_index(conn)
+
+
+def _backfill_keyword_index(conn: sqlite3.Connection) -> None:
+    chunk_count = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    keyword_count = conn.execute("SELECT COUNT(*) FROM chunk_keywords").fetchone()[0]
+    missing_chunks = conn.execute(
+        """
+        SELECT 1
+        FROM chunks AS c
+        LEFT JOIN chunk_keywords AS k ON k.chunk_id = c.id
+        WHERE k.chunk_id IS NULL
+        LIMIT 1
+        """
+    ).fetchone()
+    stale_keywords = conn.execute(
+        """
+        SELECT 1
+        FROM chunk_keywords AS k
+        LEFT JOIN chunks AS c ON c.id = k.chunk_id
+        WHERE c.id IS NULL
+        LIMIT 1
+        """
+    ).fetchone()
+    if chunk_count == keyword_count and not missing_chunks and not stale_keywords:
+        return
+
+    rows = conn.execute(
+        """
+        SELECT id, document_id, chunk_index, content, metadata_json
+        FROM chunks
+        """
+    ).fetchall()
+    conn.execute("DELETE FROM chunk_keywords")
+    conn.executemany(
+        """
+        INSERT INTO chunk_keywords (
+            chunk_id, document_id, chunk_index, search_content
+        )
+        VALUES (?, ?, ?, ?)
+        """,
+        [
+            (
+                row[0],
+                row[1],
+                row[2],
+                build_chunk_search_content(
+                    row[3],
+                    json.loads(row[4] or "{}"),
+                ),
+            )
+            for row in rows
+        ],
+    )
