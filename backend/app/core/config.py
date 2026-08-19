@@ -28,6 +28,7 @@ class Settings:
         _load_env_file(self.backend_dir / ".env")
 
         self.app_name = os.getenv("RAG_APP_NAME", "Personal Knowledge RAG")
+        self.log_level = os.getenv("RAG_LOG_LEVEL", "INFO")
         self.api_prefix = os.getenv("RAG_API_PREFIX", "/api")
         self.cors_origins = self._csv_env(
             "RAG_CORS_ORIGINS",
@@ -62,12 +63,12 @@ class Settings:
             "BAAI/bge-small-zh-v1.5",
         )
 
-        self.llm_provider = os.getenv("RAG_LLM_PROVIDER", "mock").lower()
+        self.llm_provider = os.getenv("RAG_LLM_PROVIDER", "ollama").lower()
         self.openai_api_key = os.getenv("OPENAI_API_KEY", "")
         self.openai_base_url = os.getenv("OPENAI_BASE_URL", "")
         self.openai_chat_model = os.getenv("RAG_OPENAI_CHAT_MODEL", "gpt-4o-mini")
         self.ollama_base_url = os.getenv("RAG_OLLAMA_BASE_URL", "http://localhost:11434")
-        self.ollama_model = os.getenv("RAG_OLLAMA_MODEL", "qwen2.5:7b")
+        self.ollama_model = os.getenv("RAG_OLLAMA_MODEL", "qwen3:8b")
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

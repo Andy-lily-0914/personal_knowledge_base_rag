@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 from uuid import uuid4
 
 from app.db.database import get_connection
 from app.services.search_utils import build_chunk_search_content, build_keyword_query
+
+
+logger = logging.getLogger("app.repository.documents")
 
 
 def utc_now() -> str:
@@ -58,6 +62,13 @@ class DocumentRepository:
                     now,
                 ),
             )
+        logger.info(
+            "[repository:document_inserted] document_id=%s filename=%s type=%s size_bytes=%s",
+            document_id,
+            filename,
+            file_type,
+            size_bytes,
+        )
         document = self.get_document(document_id)
         if document is None:
             raise RuntimeError("Document was not created")
@@ -152,6 +163,12 @@ class DocumentRepository:
                     """,
                     keyword_rows,
                 )
+        logger.info(
+            "[repository:chunks_replaced] document_id=%s chunks=%s keyword_rows=%s",
+            document_id,
+            len(chunk_rows),
+            len(keyword_rows),
+        )
 
     def list_chunks(self, document_id: str, limit: int = 100) -> List[Dict[str, Any]]:
         with get_connection() as conn:
@@ -183,6 +200,11 @@ class DocumentRepository:
             conn.execute("DELETE FROM chunk_keywords WHERE document_id = ?", (document_id,))
             conn.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
             conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
+        logger.info(
+            "[repository:document_deleted] document_id=%s filename=%s",
+            document_id,
+            document["filename"],
+        )
         return document
 
     def search_chunks_by_keywords(
@@ -194,6 +216,7 @@ class DocumentRepository:
     ) -> List[Dict[str, Any]]:
         normalized_query = build_keyword_query(query)
         if not normalized_query:
+            logger.info("[keyword:index_query_skip] reason=empty query=%s", query)
             return []
 
         where_clauses = ["chunk_keywords MATCH ?"]
@@ -224,6 +247,14 @@ class DocumentRepository:
             result = _chunk_from_row(row)
             result["score"] = row["score"]
             results.append(result)
+        logger.info(
+            "[keyword:index_query_done] query=%s normalized=%s limit=%s documents=%s hits=%s",
+            query,
+            normalized_query,
+            limit,
+            len(document_ids or []),
+            len(results),
+        )
         return results
 
     def record_query(self, question: str, answer: str, source_count: int) -> None:

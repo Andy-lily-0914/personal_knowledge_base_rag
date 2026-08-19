@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Dict, List
 
@@ -10,6 +11,9 @@ from app.parsers.text_parser import TextParser
 from app.parsers.unstructured_parser import UnstructuredParser
 
 
+logger = logging.getLogger("app.parsers.registry")
+
+
 class ParserRegistry:
     def __init__(self) -> None:
         self._parsers: Dict[str, DocumentParser] = {}
@@ -17,6 +21,11 @@ class ParserRegistry:
     def register(self, parser: DocumentParser) -> None:
         for extension in parser.extensions:
             self._parsers[extension.lower()] = parser
+        logger.info(
+            "[parser:registered] parser=%s extensions=%s",
+            parser.__class__.__name__,
+            ",".join(sorted(parser.extensions)),
+        )
 
     def supported_extensions(self) -> List[str]:
         return sorted(self._parsers.keys())
@@ -30,7 +39,20 @@ class ParserRegistry:
         if parser is None:
             supported = ", ".join(self.supported_extensions())
             raise ValueError(f"Unsupported file type '{extension}'. Supported: {supported}")
-        return parser.parse(file_path)
+        logger.info(
+            "[parser:select] file=%s extension=%s parser=%s",
+            file_path.name,
+            extension,
+            parser.__class__.__name__,
+        )
+        documents = parser.parse(file_path)
+        logger.info(
+            "[parser:done] file=%s parser=%s documents=%s",
+            file_path.name,
+            parser.__class__.__name__,
+            len(documents),
+        )
+        return documents
 
 
 parser_registry = ParserRegistry()

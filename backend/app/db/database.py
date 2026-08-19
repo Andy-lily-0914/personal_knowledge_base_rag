@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from pathlib import Path
 
 from app.core.config import get_settings
 from app.services.search_utils import build_chunk_search_content
+
+
+logger = logging.getLogger("app.db")
 
 
 def get_connection() -> sqlite3.Connection:
@@ -20,6 +24,7 @@ def get_connection() -> sqlite3.Connection:
 def init_db() -> None:
     settings = get_settings()
     Path(settings.sqlite_path).parent.mkdir(parents=True, exist_ok=True)
+    logger.info("[db:init_start] sqlite_path=%s", settings.sqlite_path)
 
     with get_connection() as conn:
         conn.executescript(
@@ -70,6 +75,7 @@ def init_db() -> None:
             """
         )
         _backfill_keyword_index(conn)
+    logger.info("[db:init_done] sqlite_path=%s", settings.sqlite_path)
 
 
 def _backfill_keyword_index(conn: sqlite3.Connection) -> None:
@@ -94,8 +100,18 @@ def _backfill_keyword_index(conn: sqlite3.Connection) -> None:
         """
     ).fetchone()
     if chunk_count == keyword_count and not missing_chunks and not stale_keywords:
+        logger.info(
+            "[db:keyword_backfill_skip] chunks=%s keyword_rows=%s",
+            chunk_count,
+            keyword_count,
+        )
         return
 
+    logger.info(
+        "[db:keyword_backfill_start] chunks=%s keyword_rows=%s",
+        chunk_count,
+        keyword_count,
+    )
     rows = conn.execute(
         """
         SELECT id, document_id, chunk_index, content, metadata_json
@@ -123,3 +139,4 @@ def _backfill_keyword_index(conn: sqlite3.Connection) -> None:
             for row in rows
         ],
     )
+    logger.info("[db:keyword_backfill_done] indexed_chunks=%s", len(rows))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Dict, List, Optional, Tuple
 
 from app.core.config import Settings, get_settings
@@ -9,6 +10,7 @@ from app.services.vector_store_service import RetrievedDocument, VectorStoreServ
 
 
 RETRIEVAL_MODES = {"hybrid", "vector", "keyword"}
+logger = logging.getLogger("app.services.hybrid_search")
 
 
 class HybridSearchService:
@@ -36,6 +38,13 @@ class HybridSearchService:
         mode: Optional[str] = None,
     ) -> Tuple[List[RetrievedDocument], str]:
         retrieval_mode = (mode or self.settings.retrieval_mode).lower()
+        logger.info(
+            "[retrieval:start] mode=%s top_k=%s documents=%s query=%s",
+            retrieval_mode,
+            top_k,
+            len(document_ids or []),
+            query[:160],
+        )
         if retrieval_mode not in RETRIEVAL_MODES:
             raise ValueError(
                 f"Unsupported retrieval mode '{retrieval_mode}'. "
@@ -43,26 +52,31 @@ class HybridSearchService:
             )
 
         if retrieval_mode == "vector":
-            return (
-                self.vector_store.similarity_search(
-                    query,
-                    top_k=top_k,
-                    document_ids=document_ids,
-                ),
-                retrieval_mode,
+            results = self.vector_store.similarity_search(
+                query,
+                top_k=top_k,
+                document_ids=document_ids,
             )
+            logger.info("[retrieval:done] mode=vector returned=%s", len(results))
+            return results, retrieval_mode
 
         if retrieval_mode == "keyword":
-            return (
-                self.lexical_search.search(
-                    query,
-                    top_k=top_k,
-                    document_ids=document_ids,
-                ),
-                retrieval_mode,
+            results = self.lexical_search.search(
+                query,
+                top_k=top_k,
+                document_ids=document_ids,
             )
+            logger.info("[retrieval:done] mode=keyword returned=%s", len(results))
+            return results, retrieval_mode
 
         candidate_k = max(top_k, top_k * max(self.settings.retrieval_candidate_multiplier, 1))
+        logger.info(
+            "[retrieval:hybrid_candidates] candidate_k=%s vector_weight=%s keyword_weight=%s rrf_k=%s",
+            candidate_k,
+            self.settings.hybrid_vector_weight,
+            self.settings.hybrid_keyword_weight,
+            self.settings.hybrid_rrf_k,
+        )
         vector_results = self._try_vector_search(
             query,
             top_k=candidate_k,
@@ -75,12 +89,17 @@ class HybridSearchService:
         )
 
         if not vector_results and not keyword_results:
+            logger.info("[retrieval:done] mode=hybrid returned=0")
             return [], retrieval_mode
 
-        return (
-            self._fuse_results(vector_results, keyword_results, top_k=top_k),
-            retrieval_mode,
+        results = self._fuse_results(vector_results, keyword_results, top_k=top_k)
+        logger.info(
+            "[retrieval:done] mode=hybrid vector_hits=%s keyword_hits=%s returned=%s",
+            len(vector_results),
+            len(keyword_results),
+            len(results),
         )
+        return results, retrieval_mode
 
     def _try_vector_search(
         self,
@@ -96,6 +115,7 @@ class HybridSearchService:
                 document_ids=document_ids,
             )
         except Exception:
+            logger.exception("[retrieval:vector_failed]")
             return []
 
     def _try_keyword_search(
@@ -112,6 +132,7 @@ class HybridSearchService:
                 document_ids=document_ids,
             )
         except Exception:
+            logger.exception("[retrieval:keyword_failed]")
             return []
 
     def _fuse_results(
@@ -147,6 +168,11 @@ class HybridSearchService:
         ranked_ids = sorted(
             scores,
             key=lambda chunk_id: (-scores[chunk_id], chunk_id),
+        )
+        logger.info(
+            "[retrieval:fusion_done] unique_candidates=%s returned=%s",
+            len(ranked_ids),
+            min(len(ranked_ids), top_k),
         )
         return [
             RetrievedDocument(

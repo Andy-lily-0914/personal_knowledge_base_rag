@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,10 +10,12 @@ from uuid import uuid4
 from fastapi import UploadFile
 
 from app.core.config import Settings, get_settings
+from app.core.logging import compact
 from app.parsers.registry import parser_registry
 
 
 SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+logger = logging.getLogger("app.services.file")
 
 
 @dataclass
@@ -31,6 +34,11 @@ class FileService:
     def save_upload(self, upload: UploadFile) -> SavedFile:
         original_name = Path(upload.filename or "untitled").name
         suffix = Path(original_name).suffix.lower()
+        logger.info(
+            "[file:validate] filename=%s suffix=%s",
+            compact(original_name),
+            suffix or "<none>",
+        )
         if not suffix or not parser_registry.supports(original_name):
             supported = ", ".join(parser_registry.supported_extensions())
             raise ValueError(f"Unsupported file type '{suffix}'. Supported: {supported}")
@@ -40,7 +48,19 @@ class FileService:
         destination = self.settings.upload_dir / stored_filename
         max_bytes = self.settings.upload_max_mb * 1024 * 1024
 
+        logger.info(
+            "[file:save_start] filename=%s destination=%s max_bytes=%s",
+            compact(original_name),
+            destination,
+            max_bytes,
+        )
         size_bytes = self._copy_with_limit(upload.file, destination, max_bytes)
+        logger.info(
+            "[file:save_done] filename=%s stored=%s size_bytes=%s",
+            compact(original_name),
+            stored_filename,
+            size_bytes,
+        )
         return SavedFile(
             filename=original_name,
             stored_filename=stored_filename,
@@ -53,6 +73,9 @@ class FileService:
         path = Path(file_path)
         if path.exists() and path.is_file():
             path.unlink()
+            logger.info("[file:deleted] path=%s", path)
+        else:
+            logger.info("[file:delete_skip] path=%s reason=missing", path)
 
     @staticmethod
     def _copy_with_limit(source: BinaryIO, destination: Path, max_bytes: int) -> int:

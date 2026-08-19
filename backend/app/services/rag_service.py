@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
@@ -13,6 +14,9 @@ from app.services.embedding_service import EmbeddingService
 from app.services.hybrid_search_service import HybridSearchService
 from app.services.llm_service import LLMService
 from app.services.vector_store_service import VectorStoreService, clean_metadata
+
+
+logger = logging.getLogger("app.services.rag")
 
 
 class RAGService:
@@ -42,22 +46,44 @@ class RAGService:
         self.llm_service = llm_service or LLMService(self.settings)
 
     def index_document(self, document_id: str) -> Dict[str, Any]:
+        logger.info("[index:start] document_id=%s", document_id)
         document_record = self.repository.get_document(document_id)
         if not document_record:
+            logger.warning("[index:not_found] document_id=%s", document_id)
             raise ValueError("Document not found")
 
         try:
+            logger.info(
+                "[index:document_loaded] document_id=%s filename=%s path=%s",
+                document_id,
+                document_record["filename"],
+                document_record["file_path"],
+            )
             self.repository.update_status(document_id, "parsing", error_message=None)
             parsed_documents = parser_registry.parse(Path(document_record["file_path"]))
+            logger.info(
+                "[index:parsed] document_id=%s parsed_documents=%s",
+                document_id,
+                len(parsed_documents),
+            )
             parsed_documents = self._add_document_metadata(parsed_documents, document_record)
             chunks = self.chunk_service.split(parsed_documents)
+            logger.info("[index:chunked] document_id=%s chunks=%s", document_id, len(chunks))
             prepared_documents, chunk_rows = self._prepare_chunks(chunks, document_record)
+            logger.info(
+                "[index:prepared] document_id=%s prepared_documents=%s chunk_rows=%s",
+                document_id,
+                len(prepared_documents),
+                len(chunk_rows),
+            )
 
             if not prepared_documents:
                 raise ValueError("No text content was extracted from the file")
 
             old_chunk_ids = self.repository.list_chunk_ids(document_id)
+            logger.info("[index:cleanup_old_vectors] document_id=%s chunks=%s", document_id, len(old_chunk_ids))
             self.vector_store.delete_chunks(old_chunk_ids)
+            logger.info("[index:store_chunks] document_id=%s chunks=%s", document_id, len(chunk_rows))
             self.repository.replace_chunks(document_id, chunk_rows)
 
             self.repository.update_status(
@@ -66,6 +92,7 @@ class RAGService:
                 error_message=None,
                 chunk_count=len(chunk_rows),
             )
+            logger.info("[index:store_vectors] document_id=%s chunks=%s", document_id, len(prepared_documents))
             self.vector_store.add_documents(
                 prepared_documents,
                 ids=[chunk["id"] for chunk in chunk_rows],
@@ -76,7 +103,9 @@ class RAGService:
                 error_message=None,
                 chunk_count=len(chunk_rows),
             )
+            logger.info("[index:done] document_id=%s chunks=%s", document_id, len(chunk_rows))
         except Exception as exc:
+            logger.exception("[index:failed] document_id=%s", document_id)
             self.repository.update_status(
                 document_id,
                 "failed",
@@ -96,6 +125,13 @@ class RAGService:
         top_k: int = 6,
         retrieval_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
+        logger.info(
+            "[rag_query:start] top_k=%s mode=%s documents=%s question=%s",
+            top_k,
+            retrieval_mode or self.settings.retrieval_mode,
+            len(document_ids or []),
+            question[:160],
+        )
         retrieved, used_retrieval_mode = self.search_service.search(
             question,
             top_k=top_k,
@@ -106,6 +142,13 @@ class RAGService:
         answer = self.llm_service.answer(question, contexts)
         sources = [self._source_from_context(item) for item in contexts]
         self.repository.record_query(question, answer, len(sources))
+        logger.info(
+            "[rag_query:done] mode=%s retrieved=%s sources=%s answer_chars=%s",
+            used_retrieval_mode,
+            len(retrieved),
+            len(sources),
+            len(answer),
+        )
         return {
             "answer": answer,
             "sources": sources,

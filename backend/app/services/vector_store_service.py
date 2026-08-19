@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -8,6 +9,9 @@ from typing import Any, Dict, List, Optional
 from app.core.config import Settings, get_settings
 from app.parsers.base import Document
 from app.services.embedding_service import EmbeddingService
+
+
+logger = logging.getLogger("app.services.vector_store")
 
 
 @dataclass
@@ -43,6 +47,11 @@ class VectorStoreService:
             return self._store
 
         os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+        logger.info(
+            "[vector:store_init_start] collection=%s persist_directory=%s",
+            self.settings.chroma_collection,
+            self.settings.chroma_dir,
+        )
 
         try:
             from langchain_chroma import Chroma
@@ -72,25 +81,33 @@ class VectorStoreService:
         except TypeError:
             kwargs.pop("client_settings", None)
             self._store = Chroma(**kwargs)
+        logger.info("[vector:store_init_done] collection=%s", self.settings.chroma_collection)
         return self._store
 
     def add_documents(self, documents: List[Document], ids: List[str]) -> None:
         if not documents:
+            logger.info("[vector:add_skip] reason=no_documents")
             return
+        logger.info("[vector:add_start] documents=%s ids=%s", len(documents), len(ids))
         store = self._get_store()
         store.add_documents(documents=documents, ids=ids)
         persist = getattr(store, "persist", None)
         if callable(persist):
             persist()
+        logger.info("[vector:add_done] documents=%s", len(documents))
 
     def delete_chunks(self, chunk_ids: List[str]) -> None:
         if not chunk_ids:
+            logger.info("[vector:delete_skip] reason=no_chunk_ids")
             return
+        logger.info("[vector:delete_start] chunks=%s", len(chunk_ids))
         store = self._get_store()
         try:
             store.delete(ids=chunk_ids)
         except Exception:
+            logger.exception("[vector:delete_failed] chunks=%s", len(chunk_ids))
             return
+        logger.info("[vector:delete_done] chunks=%s", len(chunk_ids))
 
     def similarity_search(
         self,
@@ -99,6 +116,12 @@ class VectorStoreService:
         top_k: int,
         document_ids: Optional[List[str]] = None,
     ) -> List[RetrievedDocument]:
+        logger.info(
+            "[vector:search_start] top_k=%s documents=%s query=%s",
+            top_k,
+            len(document_ids or []),
+            query[:160],
+        )
         store = self._get_store()
         filter_expr = self._document_filter(document_ids)
 
@@ -112,7 +135,14 @@ class VectorStoreService:
             for document, score in results
             if self._matches_document_filter(document, document_ids)
         ]
-        return retrieved[:top_k]
+        limited = retrieved[:top_k]
+        logger.info(
+            "[vector:search_done] raw_hits=%s filtered_hits=%s returned=%s",
+            len(results),
+            len(retrieved),
+            len(limited),
+        )
+        return limited
 
     @staticmethod
     def _document_filter(document_ids: Optional[List[str]]) -> Optional[Dict[str, Any]]:

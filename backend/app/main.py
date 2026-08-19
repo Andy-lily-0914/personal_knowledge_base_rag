@@ -7,17 +7,26 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import documents, query
 from app.core.config import get_settings
+from app.core.logging import configure_logging
 from app.db.database import init_db
 
 
 settings = get_settings()
+configure_logging(settings.log_level)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    import logging
+
+    logger = logging.getLogger("app.lifecycle")
+    logger.info("[startup] ensuring data directories")
     settings.ensure_dirs()
+    logger.info("[startup] initializing database")
     init_db()
+    logger.info("[startup] application ready")
     yield
+    logger.info("[shutdown] application stopping")
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
